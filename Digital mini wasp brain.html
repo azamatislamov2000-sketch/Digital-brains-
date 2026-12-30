@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Megaphragma viggianii — 8 600 нейронов</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { background: #0b0e14; color: #e6edf3; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    header { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: #151b23; border-bottom: 1px solid #30363d; align-items: center; justify-content: space-between; }
+    .controls { display: flex; gap: 5px; flex-wrap: wrap; }
+    button { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    button.active { background: #d29922; color: #0b0e14; font-weight: 600; border-color: #e3b341; }
+    .stats { font-size: 11px; color: #8b949e; display: flex; gap: 10px; }
+    .stats b { color: #e3b341; }
+    #arena { flex: 1; width: 100%; display: block; touch-action: none; }
+    #brain-panel { height: 145px; background: #151b23; border-top: 1px solid #30363d; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+    .panel-title { font-size: 10px; color: #8b949e; display: flex; justify-content: space-between; }
+    #neurons-canvas { width: 100%; flex: 1; display: block; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="controls">
+    <button id="btn-prey" class="active">🥚 Добыча</button>
+    <button id="btn-wall">🧱 Преграда</button>
+    <button id="btn-scare">💨 Вспугнуть (GF)</button>
+    <button id="btn-clear">🧹 Сброс</button>
+  </div>
+  <div class="stats">
+    <span>Нейроны: <b>8 600</b> (95% безъядерные)</span>
+    <span>Режим: <b id="state-label">Поиск</b></span>
+  </div>
+</header>
+
+<canvas id="arena"></canvas>
+
+<div id="brain-panel">
+  <div class="panel-title">
+    <span>Омматидии (29×R) → Безъядерная ламина (L1–L4) → Зрительная доля → Центр/Крылья</span>
+    <span id="eye-info">Угол зрения: 160°</span>
+  </div>
+  <canvas id="neurons-canvas"></canvas>
+</div>
+
+<script>
+const arena = document.getElementById('arena');
+const ctx = arena.getContext('2d');
+const brainCanvas = document.getElementById('neurons-canvas');
+const bctx = brainCanvas.getContext('2d');
+
+let W, H, BW, BH;
+function resize() {
+  W = arena.width = arena.clientWidth;
+  H = arena.height = arena.clientHeight;
+  BW = brainCanvas.width = brainCanvas.clientWidth;
+  BH = brainCanvas.height = brainCanvas.clientHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- 1. КОННЕКТОМ MEGAPHAGMA VIGGIANII (~8 600 НЕЙРОНОВ) ---
+const TOTAL_NEURONS = 8600;
+const OMMATIDIA = 29; // 29 фасеток глаза как в исследовании ламины
+
+// Массивы потенциалов (TypedArrays для быстрой работы на телефоне)
+const v = new Float32Array(TOTAL_NEURONS);
+const fire = new Float32Array(TOTAL_NEURONS);
+const bias = new Float32Array(TOTAL_NEURONS);
+
+// Разделы мозга:
+// 0..231: Фоторецепторы R1-R8 (29 омматидиев * 8)
+// 232..1499: Безъядерные монополярные нейроны ламины (L1-L4) и амакриновые клетки
+// 1500..6499: Медулла и лобула (детекторы движения, формы и градиента запаха)
+// 6500..7899: Центральный комплекс и грибовидные тела (навигация)
+// 7900..8599: Нисходящие и моторные нейроны груди (управление крыльями и ногами)
+
+for (let i = 0; i < TOTAL_NEURONS; i++) {
+  v[i] = Math.random() * 0.25;
+  bias[i] = (Math.random() - 0.5) * 0.04;
+}
+
+// Разреженные синаптические связи (~42 000 синапсов)
+const SYN_COUNT = 42000;
+const synFrom = new Uint16Array(SYN_COUNT);
+const synTo = new Uint16Array(SYN_COUNT);
+const synW = new Float32Array(SYN_COUNT);
+
+for (let s = 0; s < SYN_COUNT; s++) {
+  let from, to, w;
+  if (s < 8000) {
+    // Фоторецепторы -> Ламина
+    from = Math.floor(Math.random() * 232);
+    to = 232 + Math.floor(Math.random() * 1268);
+    w = 0.28;
+  } else if (s < 26000) {
+    // Ламина -> Зрительная доля
+    from = 232 + Math.floor(Math.random() * 1268);
+    to = 1500 + Math.floor(Math.random() * 5000);
+    w = (Math.random() - 0.3) * 0.24;
+  } else if (s < 37000) {
+    // Зрительная доля -> Центральный комплекс
+    from = 1500 + Math.floor(Math.random() * 5000);
+    to = 6500 + Math.floor(Math.random() * 1400);
+    w = (Math.random() - 0.35) * 0.22;
+  } else {
+    // Центральный комплекс -> Моторные нейроны крыльев
+    from = 6500 + Math.floor(Math.random() * 1400);
+    to = 7900 + Math.floor(Math.random() * 700);
+    w = (Math.random() - 0.3) * 0.25;
+  }
+  synFrom[s] = from;
+  synTo[s] = to;
+  synW[s] = w;
+}
+
+// --- 2. ОБЪЕКТЫ СРЕДЫ И ТЕЛО МИКРООСЫ ---
+const wasp = {
+  x: W * 0.5,
+  y: H * 0.5,
+  angle: -0.4,
+  speed: 2.6,
+  wingPhase: 0,
+  evadeTimer: 0,
+  eyeRays: new Array(OMMATIDIA).fill(null).map(() => ({ dist: 1, type: 'none' }))
+};
+
+let preys = [
+  { x: W * 0.75, y: H * 0.35, r: 9 },
+  { x: W * 0.28, y: H * 0.68, r: 9 }
+];
+let walls = [
+  { x: W * 0.52, y: H * 0.42, r: 26 }
+];
+let scareWaves = [];
+let mode = 'prey';
+
+const btnPrey = document.getElementById('btn-prey');
+const btnWall = document.getElementById('btn-wall');
+const btnScare = document.getElementById('btn-scare');
+const btnClear = document.getElementById('btn-clear');
+const stateLabel = document.getElementById('state-label');
+
+function setMode(m, activeBtn) {
+  mode = m;
+  [btnPrey, btnWall, btnScare].forEach(b => b.classList.remove('active'));
+  if (activeBtn) activeBtn.classList.add('active');
+}
+
+btnPrey.onclick = () => setMode('prey', btnPrey);
+btnWall.onclick = () => setMode('wall', btnWall);
+btnScare.onclick = () => setMode('scare', btnScare);
+btnClear.onclick = () => { preys = []; walls = []; };
+
+arena.addEventListener('pointerdown', (e) => {
+  const rect = arena.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  if (mode === 'prey') {
+    preys.push({ x, y, r: 9 });
+  } else if (mode === 'wall') {
+    walls.push({ x, y, r: 24 });
+  } else if (mode === 'scare') {
+    scareWaves.push({ x, y, r: 10, alpha: 1 });
+    if (Math.hypot(wasp.x - x, wasp.y - y) < 150) {
+      // Активация гигантских волокон (GF) -> резкий манёвр уклонения
+      wasp.evadeTimer = 32;
+      wasp.angle += (Math.random() > 0.5 ? 1 : -1) * 2.1;
+      for (let i = 7900; i < 8200; i++) v[i] = 1.4;
+    }
+  }
+});
+
+// --- 3. ЗРЕНИЕ (29 ОММАТИДИЕВ) И ШАГ НЕЙРОСЕТИ ---
+function scanEyes() {
+  const fov = Math.PI * 0.9; // 162 градуса обзора
+  const maxDist = 170;
+  let preySignalL = 0, preySignalR = 0;
+  let wallSignalL = 0, wallSignalR = 0;
+
+  for (let i = 0; i < OMMATIDIA; i++) {
+    const rel = (i / (OMMATIDIA - 1)) - 0.5; // -0.5 .. +0.5
+    const rayAngle = wasp.angle + rel * fov;
+    const dx = Math.cos(rayAngle);
+    const dy = Math.sin(rayAngle);
+
+    let closest = maxDist;
+    let hitType = 'none';
+
+    // Проверка стен арены
+    for (let d = 12; d <= maxDist; d += 12) {
+      const px = wasp.x + dx * d;
+      const py = wasp.y + dy * d;
+      if (px < 12 || px > W - 12 || py < 12 || py > H - 12) {
+        closest = d;
+        hitType = 'wall';
+        break;
+      }
+      // Проверка препятствий
+      for (const w of walls) {
+        if (Math.hypot(px - w.x, py - w.y) < w.r) {
+          closest = d;
+          hitType = 'wall';
+          break;
+        }
+      }
+      if (hitType === 'wall') break;
+
+      // Проверка добычи
+      for (const p of preys) {
+        if (Math.hypot(px - p.x, py - p.y) < p.r + 6) {
+          closest = d;
+          hitType = 'prey';
+          break;
+        }
+      }
+      if (hitType === 'prey') break;
+    }
+
+    const intensity = 1 - (closest / maxDist);
+    wasp.eyeRays[i] = { dist: closest / maxDist, type: hitType };
+
+    // Передаём сигнал в 8 фоторецепторов этого омматидия
+    const baseR = i * 8;
+    if (hitType === 'prey') {
+      for (let r = 0; r < 8; r++) v[baseR + r] += intensity * 0.65;
+      if (rel < 0) preySignalL += intensity; else preySignalR += intensity;
+    } else if (hitType === 'wall') {
+      for (let r = 0; r < 8; r++) v[baseR + r] += intensity * 0.45;
+      if (rel < 0) wallSignalL += intensity; else wallSignalR += intensity;
+    }
+  }
+
+  return { preySignalL, preySignalR, wallSignalL, wallSignalR };
+}
+
+function stepSimulation() {
+  const vision = scanEyes();
+
+  // Обсчёт спайков в 8 600 нейронах
+  for (let s = 0; s < SYN_COUNT; s++) {
+    const f = fire[synFrom[s]];
+    if (f > 0.2) {
+      v[synTo[s]] += f * synW[s];
+    }
+  }
+
+  for (let i = 0; i < TOTAL_NEURONS; i++) {
+    let val = v[i] * 0.84 + bias[i] + (Math.random() - 0.5) * 0.03;
+    if (val > 0.72) {
+      fire[i] = 1.0;
+      val *= 0.2;
+    } else {
+      fire[i] *= 0.75;
+    }
+    v[i] = val;
+  }
+
+  // Навигация на основе зрительных сигналов
+  if (wasp.evadeTimer > 0) {
+    wasp.evadeTimer--;
+    wasp.speed = 4.6;
+    stateLabel.textContent = 'Уклонение (GF)';
+  } else if (vision.wallSignalL + vision.wallSignalR > 1.2) {
+    // Отворот от препятствия
+    const turnDir = vision.wallSignalL > vision.wallSignalR ? 1 : -1;
+    wasp.angle += turnDir * 0.14;
+    wasp.speed = 2.2;
+    stateLabel.textContent = 'Облёт преграды';
+  } else if (vision.preySignalL + vision.preySignalR > 0.15) {
+    // Наведение на добычу (яйцо трипса)
+    const diff = vision.preySignalR - vision.preySignalL;
+    wasp.angle += Math.max(-0.14, Math.min(0.14, diff * 0.09));
+    wasp.speed = 3.2;
+    stateLabel.textContent = 'Атака на добычу';
+  } else {
+    // Поисковый полёт с лёгкими виражами
+    wasp.angle += Math.sin(wasp.wingPhase * 0.04) * 0.05 + (Math.random() - 0.5) * 0.06;
+    wasp.speed = 2.5;
+    stateLabel.textContent = 'Поиск';
+  }
+
+  wasp.wingPhase += 1.4;
+  wasp.x += Math.cos(wasp.angle) * wasp.speed;
+  wasp.y += Math.sin(wasp.angle) * wasp.speed;
+
+  // Удержание в пределах камеры
+  if (wasp.x < 14) { wasp.x = 14; wasp.angle = 0; }
+  if (wasp.x > W - 14) { wasp.x = W - 14; wasp.angle = Math.PI; }
+  if (wasp.y < 14) { wasp.y = 14; wasp.angle = Math.PI / 2; }
+  if (wasp.y > H - 14) { wasp.y = H - 14; wasp.angle = -Math.PI / 2; }
+
+  // Поглощение добычи при контакте
+  for (let i = preys.length - 1; i >= 0; i--) {
+    const p = preys[i];
+    if (Math.hypot(wasp.x - p.x, wasp.y - p.y) < p.r + 8) {
+      p.r -= 0.15;
+      wasp.speed = 0.6;
+      stateLabel.textContent = 'Паразитирование';
+      if (p.r <= 3) preys.splice(i, 1);
+    }
+  }
+}
+
+// --- 4. ОТРИСОВКА ---
+function drawArena() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Лучи 29 омматидиев
+  const fov = Math.PI * 0.9;
+  for (let i = 0; i < OMMATIDIA; i++) {
+    const rel = (i / (OMMATIDIA - 1)) - 0.5;
+    const rayAngle = wasp.angle + rel * fov;
+    const ray = wasp.eyeRays[i];
+    const len = ray.dist * 170;
+
+    ctx.strokeStyle = ray.type === 'prey'
+      ? 'rgba(63, 185, 80, 0.32)'
+      : ray.type === 'wall'
+        ? 'rgba(248, 81, 73, 0.25)'
+        : 'rgba(227, 179, 65, 0.06)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(wasp.x, wasp.y);
+    ctx.lineTo(wasp.x + Math.cos(rayAngle) * len, wasp.y + Math.sin(rayAngle) * len);
+    ctx.stroke();
+  }
+
+  // Препятствия
+  for (const w of walls) {
+    ctx.fillStyle = '#30363d';
+    ctx.strokeStyle = '#8b949e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+
+  // Добыча (яйца трипсов)
+  for (const p of preys) {
+    ctx.fillStyle = 'rgba(63, 185, 80, 0.2)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3fb950';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Волны вспугивания
+  for (let i = scareWaves.length - 1; i >= 0; i--) {
+    const sw = scareWaves[i];
+    ctx.strokeStyle = `rgba(88, 166, 255, ${sw.alpha})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2); ctx.stroke();
+    sw.r += 5;
+    sw.alpha -= 0.035;
+    if (sw.alpha <= 0) scareWaves.splice(i, 1);
+  }
+
+  // Тело осы-крошки Megaphragma
+  ctx.save();
+  ctx.translate(wasp.x, wasp.y);
+  ctx.rotate(wasp.angle);
+
+  // Полупрозрачные взмахивающие крылья с бахромой (характерно для трихограмматид)
+  const wingSpread = Math.sin(wasp.wingPhase) * 0.65 + 0.85;
+  ctx.fillStyle = 'rgba(201, 209, 217, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(-2, -8 * wingSpread, 9, 3.2, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(-2, 8 * wingSpread, 9, 3.2, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Брюшко, грудь и голова с фасеточными глазами
+  ctx.fillStyle = '#d29922';
+  ctx.beginPath(); ctx.ellipse(-7, 0, 5.5, 3.5, 0, 0, Math.PI * 2); ctx.fill(); // брюшко
+  ctx.fillStyle = '#e3b341';
+  ctx.beginPath(); ctx.ellipse(0, 0, 4.2, 3.2, 0, 0, Math.PI * 2); ctx.fill();  // грудь
+  ctx.beginPath(); ctx.arc(5.5, 0, 2.8, 0, Math.PI * 2); ctx.fill();             // голова
+
+  // Красные фасеточные глаза
+  ctx.fillStyle = '#f85149';
+  ctx.beginPath();
+  ctx.arc(6.5, -2.1, 1.3, 0, Math.PI * 2);
+  ctx.arc(6.5, 2.1, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawBrain() {
+  bctx.clearRect(0, 0, BW, BH);
+  // Визуализируем активность всех 8 600 нейронов в виде плотной матрицы 172x50
+  const cols = 172;
+  const rows = 50;
+  const cw = BW / cols;
+  const ch = BH / rows;
+
+  for (let i = 0; i < TOTAL_NEURONS; i++) {
+    const f = fire[i];
+    if (f < 0.08) continue;
+
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+
+    let color = '248, 81, 73'; // R1-R8 фоторецепторы
+    if (i >= 232 && i < 1500) color = '227, 179, 65';      // безъядерная ламина L1-L4
+    else if (i >= 1500 && i < 6500) color = '88, 166, 255'; // зрительная доля
+    else if (i >= 6500 && i < 7900) color = '210, 168, 255';// центр навигации
+    else if (i >= 7900) color = '63, 185, 80';              // моторные нейроны крыльев
+
+    bctx.fillStyle = `rgba(${color}, ${0.25 + f * 0.75})`;
+    bctx.fillRect(col * cw, row * ch, Math.ceil(cw), Math.ceil(ch));
+  }
+}
+
+function loop() {
+  stepSimulation();
+  drawArena();
+  drawBrain();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

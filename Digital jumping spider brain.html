@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Паук-скакунчик — 8 лап и обзор стен</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+body{background:#120e0a;color:#e6edf3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:4px;padding:7px;background:#1c1610;border-bottom:1px solid #362a1e;align-items:center;justify-content:space-between}
+.controls{display:flex;gap:4px;flex-wrap:wrap}
+button{background:#292017;color:#d6cbbd;border:1px solid #453627;padding:5px 7px;border-radius:6px;font-size:11px}
+button.active{background:#d97706;color:#fff;font-weight:600}
+.stats{font-size:11px;color:#a89b8c;display:flex;gap:8px}.stats b{color:#fbbf24}
+#arena{flex:1;width:100%;display:block;touch-action:none}
+#brain-panel{height:125px;background:#1c1610;border-top:1px solid #362a1e;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
+.panel-title{font-size:10px;color:#a89b8c;display:flex;justify-content:space-between}
+#neurons-canvas{width:100%;flex:1;display:block}
+</style>
+</head>
+<body>
+<header>
+  <div class="controls">
+    <button id="b-fly" class="active">🪰 Муха</button>
+    <button id="b-mosq">🦟 Комар</button>
+    <button id="b-threat">🖐️ Угроза</button>
+    <button id="b-clr">🧹 Сброс</button>
+  </div>
+  <div class="stats">
+    <span>Нейроны: <b>6 500</b></span>
+    <span>Режим: <b id="lbl">Пробежка</b></span>
+  </div>
+</header>
+<canvas id="arena"></canvas>
+<div id="brain-panel">
+  <div class="panel-title"><span>6 боковых глаз + 2 глаза AME → Осмотр стен / Мотонейроны 8 лап</span><span id="eat-val">Сытость: 20% | Поймано: 0</span></div>
+  <canvas id="neurons-canvas"></canvas>
+</div>
+<script>
+const arena=document.getElementById('arena'),ctx=arena.getContext('2d'),bc=document.getElementById('neurons-canvas'),bctx=bc.getContext('2d');
+let W,H,BW,BH;
+const resize=()=>{W=arena.width=arena.clientWidth;H=arena.height=arena.clientHeight;BW=bc.width=bc.clientWidth;BH=bc.height=bc.clientHeight};
+window.addEventListener('resize',resize);resize();
+
+
+const N=6500,v=new Float32Array(N),fire=new Float32Array(N);
+for(let i=0;i<N;i++)v[i]=Math.random()*.15;
+const SYN=20000,sF=new Uint16Array(SYN),sT=new Uint16Array(SYN),sW=new Float32Array(SYN);
+for(let s=0;s<SYN;s++){
+  sF[s]=s<10000?Math.random()*3000|0:3000+(Math.random()*2000|0);
+  sT[s]=s<10000?3000+(Math.random()*2000|0):5000+(Math.random()*1500|0);
+  sW[s]=s<10000?.26:.27;
+}
+
+const sp={
+  x:W*.5,y:H*.62,vx:0,vy:0,ang:-1.57,vAng:0,
+  jump:0,ax:0,ay:0,silk:false,
+  sprint:45,pause:0,groom:0,eat:0,caught:null,
+  wallLook:0,wallTurnDir:1, // таймер осмотра стены впереди и направление разворота
+  cnt:0,full:.2,ph:0,legs:[]
+};
+
+for(const s of [-1,1])for(let l=0;l<4;l++){
+  const spA=s*(.48+l*.56),rad=l===0?22:20,off=4-l*3.2;
+  const bx=sp.x+Math.cos(sp.ang)*off,by=sp.y+Math.sin(sp.ang)*off;
+  const fx=bx+Math.cos(sp.ang+spA)*rad,fy=by+Math.sin(sp.ang+spA)*rad;
+  sp.legs.push({s,l,off,spA,rad,fx,fy,tx:fx,ty:fy,lift:0,lim:7+(l%2)*3+Math.random()*2,spd:.24+Math.random()*.07,grip:.028});
+}
+
+let preys=[{x:W*.3,y:H*.35,vx:1.2,vy:.5,t:'fly'},{x:W*.72,y:H*.72,vx:-1.4,vy:-.6,t:'mosq'}];
+let wave=null,mode='fly';
+
+const bFly=document.getElementById('b-fly'),bMosq=document.getElementById('b-mosq'),bThreat=document.getElementById('b-threat');
+const lbl=document.getElementById('lbl'),eatVal=document.getElementById('eat-val');
+const hud=()=>{eatVal.textContent=`Сытость: ${Math.round(sp.full*100)}% | Поймано: ${sp.cnt}`};
+const setM=(m,b)=>{mode=m;[bFly,bMosq,bThreat].forEach(x=>x.classList.remove('active'));if(b)b.classList.add('active')};
+bFly.onclick=()=>setM('fly',bFly);bMosq.onclick=()=>setM('mosq',bMosq);bThreat.onclick=()=>setM('threat',bThreat);
+document.getElementById('b-clr').onclick=()=>{preys=[];sp.silk=false;sp.jump=0;sp.caught=null;sp.eat=0;sp.cnt=0;sp.full=.15;sp.wallLook=0;hud()};
+const excite=(a,b,amp)=>{for(let i=a;i<b;i+=3)v[i]=amp};
+
+arena.addEventListener('pointerdown',e=>{
+  const r=arena.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  if(mode!=='threat')preys.push({x,y,vx:(Math.random()-.5)*2.4,vy:(Math.random()-.5)*2.2,t:mode});
+  else{
+    wave={x,y,r:10,a:1};
+    if(Math.hypot(x-sp.x,y-sp.y)<180&&sp.jump<=0){
+      const away=Math.atan2(sp.y-y,sp.x-x);
+      sp.ang=away+Math.PI;sp.ax=sp.x;sp.ay=sp.y;sp.silk=true;
+      sp.vx=Math.cos(away)*8.5;sp.vy=Math.sin(away)*8.5;sp.jump=15;sp.wallLook=0;
+      excite(5000,6500,1.5);
+    }
+  }
+});
+
+
+const norm=a=>{while(a>Math.PI)a-=6.283;while(a<-Math.PI)a+=6.283;return a};
+
+// Луч главных глаз AME проверяет расстояние до стены прямо перед пауком
+function getWallDist(ang){
+  const dx=Math.cos(ang),dy=Math.sin(ang);
+  let d=10;
+  for(;d<=85;d+=8){
+    const px=sp.x+dx*d,py=sp.y+dy*d;
+    if(px<22||px>W-22||py<22||py>H-22)return d;
+  }
+  return 999;
+}
+
+function step(){
+  for(let s=0;s<SYN;s++)if(fire[sF[s]]>.2)v[sT[s]]+=fire[sF[s]]*sW[s];
+  for(let i=0;i<N;i++){let val=v[i]*.83+(Math.random()-.5)*.03;if(val>.7){fire[i]=1;val*=.2}else fire[i]*=.74;v[i]=val}
+
+  sp.ph+=.1;
+  if(sp.full>0&&sp.eat===0){sp.full=Math.max(0,sp.full-.00025);if(Math.random()<.05)hud()}
+  const tooFull=sp.full>=.75;
+
+  let target=null,bestD=265;
+  for(const p of preys){
+    if(p===sp.caught)continue;
+    const d=Math.hypot(p.x-sp.x,p.y-sp.y);
+    if(d<bestD){bestD=d;target=p}
+  }
+
+  // Проверка стены перед глазами
+  const frontWall=getWallDist(sp.ang);
+
+  let mv=0,trn=0;
+  if(sp.jump>0){
+    sp.jump--;sp.x+=sp.vx;sp.y+=sp.vy;sp.vx*=.95;sp.vy*=.95;
+    for(const l of sp.legs){
+      const bx=sp.x+Math.cos(sp.ang)*l.off,by=sp.y+Math.sin(sp.ang)*l.off;
+      l.fx=l.tx=bx+Math.cos(sp.ang+l.spA)*l.rad;l.fy=l.ty=by+Math.sin(sp.ang+l.spA)*l.rad;l.lift=0;
+    }
+    excite(5000,6500,1.4);lbl.textContent='Гидравлический прыжок!';
+    if(!tooFull)for(const p of preys)if(Math.hypot(p.x-sp.x,p.y-sp.y)<18){
+      sp.caught=p;sp.eat=85;sp.jump=0;sp.cnt++;sp.full=Math.min(1,sp.full+(p.t==='fly'?.32:.24));hud();break;
+    }
+  }else if(sp.eat>0){
+    sp.eat--;lbl.textContent='Удержание добычи';
+    if(sp.eat===0&&sp.caught){const i=preys.indexOf(sp.caught);if(i!==-1)preys.splice(i,1);sp.caught=null}
+  }else if(sp.wallLook>0){
+    // Паук увидел стену впереди: сначала смотрит на неё, потом разворачивается в сторону центра!
+    sp.wallLook--;
+    excite(1500,3000,1.25); // вспышка главных глаз AME при осмотре преграды
+    if(sp.wallLook>28){
+      // Фаза 1: замер и разглядывает стену перед собой
+      lbl.textContent='Видит стену (осмотр)';
+    }else{
+      // Фаза 2: разворачивается лапами в сторону более свободного пространства
+      trn=sp.wallTurnDir*1.15;
+      lbl.textContent='Разворот от стены';
+      if(frontWall>80&&sp.wallLook<10)sp.wallLook=0;
+    }
+  }else if(frontWall<58&&(!target||bestD>frontWall)){
+    // Засёк стену главными глазами впереди -> запускает реакцию осмотра и разворота
+    sp.wallLook=54;
+    sp.sprint=0;sp.pause=0;sp.groom=0;
+    // Выбирает сторону поворота туда, где больше места (ближе к центру экрана)
+    const toCenter=norm(Math.atan2(H*.5-sp.y,W*.5-sp.x)-sp.ang);
+    sp.wallTurnDir=toCenter>=0?1:-1;
+  }else if(tooFull){
+    if(sp.groom>0){
+      sp.groom--;lbl.textContent='Сыт (чистит педипальпы)';
+    }else{
+      if(Math.random()<.006)sp.groom=85;
+      if(sp.sprint>0){sp.sprint--;mv=.78;lbl.textContent='Сыт (бодрая прогулка)';if(sp.sprint===0)sp.pause=35+(Math.random()*40|0)}
+      else if(sp.pause>0){sp.pause--;if(sp.pause===15)trn=(Math.random()-.5)*1.4;lbl.textContent='Сыт (осмотр)'}
+      else{sp.sprint=35+(Math.random()*45|0);if(Math.random()<.4)sp.ang+=(Math.random()-.5)*1.5}
+    }
+  }else if(target){
+    sp.groom=0;
+    const diff=norm(Math.atan2(target.y-sp.y,target.x-sp.x)-sp.ang);
+    if(Math.abs(diff)>.28){
+      excite(0,1500,1.25);
+      trn=Math.sign(diff)*1.05;
+      lbl.textContent='Разворот (боковые глаза)';
+    }else{
+      excite(1500,3000,1.3);excite(3000,5000,1.15);
+      trn=diff*1.6;
+      if(bestD>108){
+        const burst=Math.sin(sp.ph*1.4)>-.35;
+        mv=burst?1.15:.05;
+        lbl.textContent=burst?'Активная пробежка (AME)':'Прицел перед рывком';
+      }else if(frontWall>42){
+        sp.ax=sp.x;sp.ay=sp.y;sp.silk=true;
+        const spd=Math.min(9.5,bestD/11.5);
+        sp.vx=Math.cos(sp.ang)*spd;sp.vy=Math.sin(sp.ang)*spd;sp.jump=14;
+      }
+    }
+  }else{
+    if(sp.groom>0){
+      sp.groom--;lbl.textContent='Чистка передних лап';
+    }else if(sp.sprint>0){
+      sp.sprint--;mv=.95;lbl.textContent='Активная пробежка';
+      if(sp.sprint===0)sp.pause=28+(Math.random()*38|0);
+    }else if(sp.pause>0){
+      sp.pause--;
+      if(sp.pause===14)trn=(Math.random()-.5)*1.8;
+      lbl.textContent='Осмотр 360°';
+    }else{
+      if(Math.random()<.08)sp.groom=75;
+      else{sp.sprint=30+(Math.random()*45|0);sp.ang+=(Math.random()-.5)*1.2}
+    }
+    excite(0,1500,.6);
+  }
+
+  // --- ФИЗИКА 8 ОПОРНЫХ ЛАП ---
+  if(sp.jump<=0){
+    const stepOn=Math.abs(mv)>.05||Math.abs(trn)>.05;
+    if(stepOn)excite(5000,6500,.95);
+    const lifted=sp.legs.reduce((a,l)=>a+(l.lift>0?1:0),0);
+
+    for(let i=0;i<8;i++){
+      const l=sp.legs[i],bx=sp.x+Math.cos(sp.ang)*l.off,by=sp.y+Math.sin(sp.ang)*l.off;
+      const ix=bx+Math.cos(sp.ang+l.spA)*l.rad+Math.cos(sp.ang)*mv*9-Math.sin(sp.ang)*trn*l.s*6.5;
+      const iy=by+Math.sin(sp.ang+l.spA)*l.rad+Math.sin(sp.ang)*mv*9+Math.cos(sp.ang)*trn*l.s*6.5;
+      const err=Math.hypot(ix-l.fx,iy-l.fy);
+
+      if(l.lift>0){
+        l.lift-=l.spd;l.fx+=(l.tx-l.fx)*.38;l.fy+=(l.ty-l.fy)*.38;
+        if(l.lift<=0){l.lift=0;l.fx=l.tx;l.fy=l.ty}
+      }else{
+        const fid=!stepOn&&lifted===0&&Math.random()<.003;
+        if((err>l.lim&&lifted<3)||fid){
+          l.lift=1;
+          const ov=fid?0:.95+Math.random()*.4,dx=(ix-l.fx)*ov,dy=(iy-l.fy)*ov;
+          l.tx=l.fx+dx+(Math.random()-.5)*4;l.ty=l.fy+dy+(Math.random()-.5)*4;
+          excite(5000+i*180,5000+(i+1)*180,1.25);
+        }else{
+          const px=(l.fx-ix)*l.grip,py=(l.fy-iy)*l.grip;
+          sp.vx+=px;sp.vy+=py;sp.vAng+=((bx-sp.x)*py-(by-sp.y)*px)*.0028;
+        }
+      }
+    }
+    sp.x+=sp.vx;sp.y+=sp.vy;sp.ang+=sp.vAng;
+    sp.vx*=.74;sp.vy*=.74;sp.vAng*=.68;
+  }
+
+  // Жёсткий упор в границы без мгновенного телепорта угла (разворот только лапами)
+  sp.x=Math.max(26,Math.min(W-26,sp.x));
+  sp.y=Math.max(26,Math.min(H-26,sp.y));
+
+  for(const p of preys){
+    if(p===sp.caught){p.x=sp.x+Math.cos(sp.ang)*11;p.y=sp.y+Math.sin(sp.ang)*11;continue}
+    p.vx=Math.max(-2.2,Math.min(2.2,p.vx+(Math.random()-.5)*.45));
+    p.vy=Math.max(-2.2,Math.min(2.2,p.vy+(Math.random()-.5)*.45));
+    p.x+=p.vx;p.y+=p.vy;
+    if(p.x<15){p.x=15;p.vx=Math.abs(p.vx)}if(p.x>W-15){p.x=W-15;p.vx=-Math.abs(p.vx)}
+    if(p.y<15){p.y=15;p.vy=Math.abs(p.vy)}if(p.y>H-15){p.y=H-15;p.vy=-Math.abs(p.vy)}
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+
+  // Тонкая рамка стен арены
+  ctx.strokeStyle='#362a1e';ctx.lineWidth=3;ctx.strokeRect(14,14,W-28,H-28);
+
+  if(wave){ctx.strokeStyle=`rgba(248,113,113,${wave.a})`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(wave.x,wave.y,wave.r,0,6.29);ctx.stroke();wave.r+=5;wave.a-=.035;if(wave.a<=0)wave=null}
+
+  if(sp.silk){
+    ctx.strokeStyle='rgba(255,255,255,.32)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(sp.ax,sp.ay);ctx.lineTo(sp.x,sp.y);ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,.5)';ctx.beginPath();ctx.arc(sp.ax,sp.ay,2.2,0,6.29);ctx.fill();
+  }
+
+  for(const p of preys){
+    if(p.t==='fly'){
+      ctx.fillStyle='#a89b8c';ctx.beginPath();ctx.arc(p.x,p.y,4,0,6.29);ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,.4)';ctx.beginPath();ctx.ellipse(p.x-2,p.y-4,4,2,.4,0,6.29);ctx.ellipse(p.x+2,p.y-4,4,2,-.4,0,6.29);ctx.fill();
+    }else{
+      ctx.fillStyle='#38bdf8';ctx.beginPath();ctx.arc(p.x,p.y,3,0,6.29);ctx.fill();
+      ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x-4,p.y-3);ctx.lineTo(p.x+4,p.y+3);ctx.moveTo(p.x+4,p.y-3);ctx.lineTo(p.x-4,p.y+3);ctx.stroke();
+    }
+  }
+
+  // Луч телеобъективов AME (подсвечивается ярче, когда паук разглядывает стену)
+  const rayLen=Math.min(125,getWallDist(sp.ang));
+  ctx.fillStyle=sp.wallLook>0?'rgba(56,189,248,.18)':(sp.full>=.75?'rgba(168,155,140,.06)':'rgba(251,191,36,.12)');
+  ctx.beginPath();ctx.moveTo(sp.x,sp.y);ctx.arc(sp.x,sp.y,rayLen,sp.ang-.16,sp.ang+.16);ctx.closePath();ctx.fill();
+
+  for(const l of sp.legs){
+    const bx=sp.x+Math.cos(sp.ang)*l.off,by=sp.y+Math.sin(sp.ang)*l.off;
+    const kx=(bx+l.fx)*.5+Math.cos(sp.ang+l.s*1.57)*4,ky=(by+l.fy)*.5+Math.sin(sp.ang+l.s*1.57)*4-l.lift*4.5;
+    ctx.strokeStyle=l.lift>0?'#fbbf24':'#b45309';ctx.lineWidth=l.l===0?2.5:1.8;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(kx,ky);ctx.lineTo(l.fx,l.fy);ctx.stroke();
+    if(l.lift===0&&sp.jump<=0){ctx.fillStyle='rgba(251,191,36,.4)';ctx.beginPath();ctx.arc(l.fx,l.fy,1.5,0,6.29);ctx.fill()}
+  }
+
+  ctx.save();ctx.translate(sp.x,sp.y);ctx.rotate(sp.ang);
+  const abdR=(5.5+sp.full*2.4)*(1+Math.sin(sp.ph)*.05);
+  ctx.fillStyle='#78350f';ctx.beginPath();ctx.ellipse(-9,0,7.5+sp.full*1.5,abdR,0,0,6.29);ctx.fill();
+  ctx.fillStyle='#fbbf24';ctx.beginPath();ctx.arc(-8,0,2.2,0,6.29);ctx.fill();
+  ctx.fillStyle='#d97706';ctx.beginPath();ctx.roundRect(-2,-5.8,10,11.6,3);ctx.fill();
+
+  const gWig=sp.groom>0?Math.sin(sp.ph*4)*2.2:0;
+  ctx.fillStyle='#fef08a';
+  ctx.beginPath();ctx.arc(9,-2.8+gWig,1.7,0,6.29);ctx.arc(9,2.8-gWig,1.7,0,6.29);ctx.fill();
+
+  ctx.fillStyle='#090d16';ctx.beginPath();ctx.arc(8.2,-2.1,2.3,0,6.29);ctx.arc(8.2,2.1,2.3,0,6.29);ctx.arc(7.5,-4.6,1.3,0,6.29);ctx.arc(7.5,4.6,1.3,0,6.29);ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(8.7,-2.6,.7,0,6.29);ctx.arc(8.7,1.6,.7,0,6.29);ctx.fill();
+  ctx.restore();
+
+  bctx.clearRect(0,0,BW,BH);
+  const cols=200,cw=BW/cols,ch=BH/33;
+  for(let i=0;i<N;i+=2)if(fire[i]>=.1){
+    bctx.fillStyle=i<1500?'#38bdf8':i<3000?'#fbbf24':i<5000?'#c084fc':'#f87171';
+    bctx.fillRect((i%cols)*cw,((i/cols)|0)*ch,cw*1.5,ch);
+  }
+}
+(function loop(){step();draw();requestAnimationFrame(loop)})();
+</script>
+</body>
+</html>
+
+

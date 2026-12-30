@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Digital Brains — Симуляторы нервных систем</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#120e0b;color:#e6dfd3;font-family:system-ui,sans-serif;padding:16px;line-height:1.45}
+    header{text-align:center;padding:18px 10px;border-bottom:1px solid #292017;margin:0 auto 20px;max-width:600px}
+    h1{font-size:1.5rem;color:#d97706;margin-bottom:4px}
+    .sub{font-size:.9rem;color:#a89b8c}
+    .warn{margin-top:12px;padding:10px;background:#1f1710;border:1px solid #452e16;border-radius:10px;font-size:.8rem;color:#d6c7b2}
+    .save{display:inline-block;margin-top:10px;padding:4px 10px;background:#1f1812;border:1px solid #3d2e22;border-radius:12px;font-size:.78rem;color:#84cc16}
+    .grid{display:grid;gap:16px;max-width:600px;margin:0 auto}
+    .banner{display:none;background:#292017;border:1px solid #d97706;border-radius:12px;padding:12px 14px;align-items:center;justify-content:space-between;gap:10px}
+    .banner.on{display:flex}
+    .card{background:#1c1611;border:1px solid #2e241b;border-radius:14px;overflow:hidden}
+    .img-box{position:relative;height:175px;background:#261e17}
+    .img-box img{width:100%;height:100%;object-fit:cover;display:block}
+    .img-box::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 55%,#1c1611)}
+    .badge{position:absolute;top:10px;right:10px;z-index:2;background:rgba(18,14,11,.85);border:1px solid #3d2e22;color:#d97706;padding:3px 8px;border-radius:6px;font-size:.75rem;font-weight:600}
+    .body{padding:12px 16px 16px;display:flex;flex-direction:column;gap:8px}
+    .title{font-size:1.12rem;font-weight:700;color:#f3ece1}
+    .desc{font-size:.86rem;color:#a89b8c}
+    .foot{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+    .stat{font-size:.78rem;color:#786d61}
+    .btn{background:#d97706;color:#120e0b;text-decoration:none;font-weight:700;padding:8px 16px;border-radius:8px;font-size:.88rem}
+    .reset{text-align:center;margin-top:24px}
+    .reset button{background:none;color:#786d61;border:1px solid #2e241b;padding:6px 12px;border-radius:6px;font-size:.78rem}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Digital Brains</h1>
+    <p class="sub">Интерактивные 2D-симуляторы нервных систем существ</p>
+    <div class="warn">⚠️ <b>Важно:</b> Это авторская художественно-поведенческая модель, а не точная научная симуляция. Мозг многих существ здесь ещё не просканирован наукой полностью.</div>
+    <div class="save" id="st">Автосохранение активно</div>
+  </header>
+
+  <div class="grid">
+    <div class="banner" id="bn">
+      <div><div style="font-size:.75rem;color:#a89b8c">Последняя симуляция:</div><b id="lp">—</b></div>
+      <a href="#" class="btn" id="cb">Продолжить</a>
+    </div>
+    <div id="list" style="display:grid;gap:16px"></div>
+  </div>
+
+  <div class="reset"><button onclick="clr()">Сбросить автосохранения</button></div>
+
+  <script>
+    const KEY = 'db_save_v4';
+    const APPS = [
+      {id:'mantis', name:'Богомол — Осторожный охотник', tag:'4 800 нейронов', file:'Digital mantis brain.html', img:'https://wikimedia.org', desc:'Фасеточное стерео-зрение, засада, слежение за добычей, защитная стойка и оценка сытости.'},
+      {id:'spider', name:'Паук-скакун', tag:'Нейросеть', file:'Digital jumping spider brain.html', img:'https://wikimedia.org', desc:'Острое зрение, расчет дистанции для точного прыжка на добычу и реакция на окружение.'},
+      {id:'danio', name:'Рыбка Данио (Danio)', tag:'Моторный коннектом', file:'Digital danio fish brain.html', img:'https://wikimedia.org', desc:'Симуляция плавания, реакция боковой линии и зрительных рецепторов на стимулы в воде.'},
+      {id:'hydra', name:'Гидра (Нервная сеть)', tag:'Диффузная сеть', file:'Digital HYDRA microbe brain.html', img:'https://wikimedia.org', desc:'Диффузная нервная система, сокращение тела, движение щупалец и захват микрочастиц.'},
+      {id:'wasp', name:'Мини-оса', tag:'Микро-мозг', file:'Digital mini wasp brain.html', img:'https://wikimedia.org', desc:'Сверхкомпактная нервная система насекомого: навигация в полете и поиск цели.'}
+    ];
+
+    const getD = () => JSON.parse(localStorage.getItem(KEY) || '{"c":{},"l":null}');
+    function go(id, name, file) {
+      const d = getD();
+      d.c[id] = (d.c[id] || 0) + 1;
+      d.l = {name, file, t: new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})};
+      localStorage.setItem(KEY, JSON.stringify(d));
+    }
+    function clr() {
+      localStorage.removeItem(KEY);
+      render();
+      document.getElementById('st').textContent = 'Сохранения очищены';
+    }
+    function render() {
+      const d = getD();
+      document.getElementById('list').innerHTML = APPS.map(a => `
+        <div class="card">
+          <div class="img-box"><span class="badge">${a.tag}</span><img src="${a.img}" alt="${a.name}" loading="lazy" onerror="this.style.display='none'"></div>
+          <div class="body">
+            <div class="title">${a.name}</div>
+            <p class="desc">${a.desc}</p>
+            <div class="foot">
+              <span class="stat">Запусков: <b>${d.c[a.id]||0}</b></span>
+              <a href="${a.file}" class="btn" onclick="go('${a.id}','${a.name}','${a.file}')">Запустить</a>
+            </div>
+          </div>
+        </div>`).join('');
+      const bn = document.getElementById('bn');
+      if (d.l) {
+        bn.classList.add('on');
+        document.getElementById('lp').textContent = `${d.l.name} (${d.l.t})`;
+        document.getElementById('cb').href = d.l.file;
+      } else bn.classList.remove('on');
+    }
+    render();
+  </script>
+</body>
+</html>
